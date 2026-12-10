@@ -1,11 +1,5 @@
 {
   "installCommand": "npm install --prefix frontend",
   "buildCommand": "npm run build --prefix frontend",
-  "outputDirectory": "frontend/dist",
-  "rewrites": [
-    {
-      "source": "/",
-      "destination": "/login.html"
-    }
-  ]
+  "outputDirectory": "frontend/dist"
 }
