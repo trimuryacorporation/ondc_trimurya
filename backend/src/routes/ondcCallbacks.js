@@ -4,7 +4,8 @@ const OndcConfig = require("../models/OndcConfig");
 const { decryptApiKey } = require("../utils/apiKeyVault");
 
 const ENCRYPTION_FIELDS = [
-  "+encryptionPrivateKeyCiphertext +encryptionPrivateKeyIv +encryptionPrivateKeyAuthTag"
+  "+encryptionPrivateKeyCiphertext +encryptionPrivateKeyIv +encryptionPrivateKeyAuthTag",
+  "+signingPrivateKeyCiphertext +signingPrivateKeyIv +signingPrivateKeyAuthTag"
 ].join(" ");
 const REGISTRY_ENCRYPTION_PUBLIC_KEYS = {
   preprod: "MCowBQYDK2VuAyEARa/WcMCzNQp4DWjvTI4DK7vHL6EdaHqN4GjFIu9wxxM=",
@@ -18,9 +19,33 @@ function createOndcCallbacksRouter({
     apiKeyCiphertext: encryptedKey.encryptionPrivateKeyCiphertext,
     apiKeyIv: encryptedKey.encryptionPrivateKeyIv,
     apiKeyAuthTag: encryptedKey.encryptionPrivateKeyAuthTag
+  }),
+  decryptSigningPrivateKey = encryptedKey => decryptApiKey({
+    apiKeyCiphertext: encryptedKey.signingPrivateKeyCiphertext,
+    apiKeyIv: encryptedKey.signingPrivateKeyIv,
+    apiKeyAuthTag: encryptedKey.signingPrivateKeyAuthTag
   })
 } = {}) {
   const router = express.Router();
+
+  router.get("/site-verification", async (_req, res, next) => {
+    res.set("Cache-Control", "no-store");
+    try {
+      const config = await getConfig();
+      if (!config?.subscriptionRequestId || !config.signingPrivateKeyCiphertext) {
+        return res.status(404).type("text/plain").send("ONDC site verification is not configured.");
+      }
+      const signingKey = crypto.createPrivateKey(decryptSigningPrivateKey(config));
+      if (signingKey.asymmetricKeyType !== "ed25519") {
+        return res.status(503).type("text/plain").send("ONDC signing key is not supported.");
+      }
+      const signature = crypto.sign(null, Buffer.from(config.subscriptionRequestId), signingKey).toString("base64");
+      res.type("html");
+      return res.send(`<!doctype html><html><head><meta name="ondc-site-verification" content="${signature}" /></head><body>ONDC Site Verification Page</body></html>`);
+    } catch (error) {
+      return next(error);
+    }
+  });
 
   router.post("/on_subscribe", async (req, res, next) => {
     res.set("Cache-Control", "no-store");

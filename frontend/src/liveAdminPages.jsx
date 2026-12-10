@@ -252,6 +252,26 @@ function OnDCPage({ apiOnline, onRefresh, orders }) {
   const [configNotice, setConfigNotice] = useState("");
   const [visibleSigningKey, setVisibleSigningKey] = useState(false);
   const [visibleEncryptionKey, setVisibleEncryptionKey] = useState(false);
+  const [onboardingForm, setOnboardingForm] = useState({
+    legalEntityName: "",
+    businessAddress: "",
+    gstNo: "",
+    panName: "",
+    panNo: "",
+    incorporationDate: "",
+    authorizedSignatoryName: "",
+    authorizedSignatoryAddress: "",
+    email: "",
+    mobileNo: "",
+    domains: "ONDC:LOG10, ONDC:LOG11",
+    cityCodes: "*",
+    msn: "",
+    confirmWhitelisted: false
+  });
+  const [keyGenerating, setKeyGenerating] = useState(false);
+  const [subscriptionStarting, setSubscriptionStarting] = useState(false);
+  const [onboardingError, setOnboardingError] = useState("");
+  const [onboardingNotice, setOnboardingNotice] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -281,6 +301,11 @@ function OnDCPage({ apiOnline, onRefresh, orders }) {
 
   const updateConfigForm = event => {
     setConfigForm(current => ({ ...current, [event.target.name]: event.target.value }));
+  };
+
+  const updateOnboardingForm = event => {
+    const { name, value, type, checked } = event.target;
+    setOnboardingForm(current => ({ ...current, [name]: type === "checkbox" ? checked : value }));
   };
 
   const closeConfigForm = () => {
@@ -318,6 +343,54 @@ function OnDCPage({ apiOnline, onRefresh, orders }) {
       setConfigError(requestError.message || "Could not save ONDC configuration.");
     } finally {
       setConfigSaving(false);
+    }
+  };
+
+  const generateFreshKeys = async () => {
+    setKeyGenerating(true);
+    setOnboardingError("");
+    setOnboardingNotice("");
+    try {
+      const saved = await apiRequest("/ondc/keys/generate", { method: "POST" });
+      setConfiguration(saved);
+      setConfigForm(current => ({ ...current, uniqueKeyId: saved.uniqueKeyId || current.uniqueKeyId }));
+      setOnboardingNotice("Fresh signing and encryption keys generated and stored securely. Use the public keys below for pre-production whitelisting.");
+    } catch (requestError) {
+      setOnboardingError(requestError.message || "Could not generate fresh ONDC keys.");
+    } finally {
+      setKeyGenerating(false);
+    }
+  };
+
+  const startSubscription = async event => {
+    event.preventDefault();
+    setSubscriptionStarting(true);
+    setOnboardingError("");
+    setOnboardingNotice("");
+    const payload = {
+      ...onboardingForm,
+      panNo: onboardingForm.panNo.trim().toUpperCase(),
+      gstNo: onboardingForm.gstNo.trim().toUpperCase(),
+      domains: onboardingForm.domains.split(",").map(value => value.trim()).filter(Boolean),
+      cityCodes: onboardingForm.cityCodes.split(",").map(value => value.trim()).filter(Boolean),
+      msn: onboardingForm.msn === "true"
+    };
+    try {
+      const saved = await apiRequest("/ondc/subscribe", {
+        method: "POST",
+        body: JSON.stringify(payload)
+      });
+      setConfiguration(saved);
+      setOnboardingNotice(saved.registryResult?.message || "Registry response received.");
+    } catch (requestError) {
+      setOnboardingError(requestError.message || "Could not confirm the ONDC registry response.");
+      try {
+        setConfiguration(await apiRequest("/ondc/config"));
+      } catch (refreshError) {
+        setOnboardingError(`${requestError.message || "Could not confirm the ONDC registry response."} Configuration status could not be refreshed: ${refreshError.message}`);
+      }
+    } finally {
+      setSubscriptionStarting(false);
     }
   };
 
@@ -359,12 +432,54 @@ function OnDCPage({ apiOnline, onRefresh, orders }) {
           <label className="form-label">Unique key ID<input name="uniqueKeyId" required maxLength={128} value={configForm.uniqueKeyId} onChange={updateConfigForm} placeholder="Your registered ONDC key ID" /></label>
           <label className="form-label">Gateway URL (HTTPS)<input name="gatewayUrl" type="url" required pattern="https://.*" value={configForm.gatewayUrl} onChange={updateConfigForm} placeholder="https://authorised-gateway.example" /></label>
           <label className="form-label">Callback base URL (HTTPS)<input name="callbackUrl" type="url" required pattern="https://.*" value={configForm.callbackUrl} onChange={updateConfigForm} placeholder="https://your-domain.example/ondc" /></label>
-          <div className="ondc-secret-field"><label className="form-label" htmlFor="ondc-signing-key">Signing private key (PEM or ONDC base64)<textarea id="ondc-signing-key" className={visibleSigningKey ? "is-visible" : ""} name="signingPrivateKey" rows="4" maxLength={16384} value={configForm.signingPrivateKey} onChange={updateConfigForm} placeholder={configuration?.signingPrivateKeyConfigured ? "Key saved securely. Leave blank to keep it unchanged." : "Paste the authorised signing private key"} autoComplete="off" spellCheck="false" required={!configuration?.signingPrivateKeyConfigured} /></label><button type="button" className="ondc-secret-toggle" aria-label={visibleSigningKey ? "Hide signing key" : "Show signing key"} onClick={() => setVisibleSigningKey(value => !value)}>{visibleSigningKey ? <EyeOff size={14} /> : <Eye size={14} />}</button></div>
-          <div className="ondc-secret-field"><label className="form-label" htmlFor="ondc-encryption-key">Encryption private key (PEM or ONDC base64)<textarea id="ondc-encryption-key" className={visibleEncryptionKey ? "is-visible" : ""} name="encryptionPrivateKey" rows="4" maxLength={16384} value={configForm.encryptionPrivateKey} onChange={updateConfigForm} placeholder={configuration?.encryptionPrivateKeyConfigured ? "Key saved securely. Leave blank to keep it unchanged." : "Paste the authorised encryption private key"} autoComplete="off" spellCheck="false" required={!configuration?.encryptionPrivateKeyConfigured} /></label><button type="button" className="ondc-secret-toggle" aria-label={visibleEncryptionKey ? "Hide encryption key" : "Show encryption key"} onClick={() => setVisibleEncryptionKey(value => !value)}>{visibleEncryptionKey ? <EyeOff size={14} /> : <Eye size={14} />}</button></div>
+          <div className="ondc-secret-field"><label className="form-label" htmlFor="ondc-signing-key">Signing private key (PEM or ONDC base64)<textarea id="ondc-signing-key" className={visibleSigningKey ? "is-visible" : ""} name="signingPrivateKey" rows="4" maxLength={16384} value={configForm.signingPrivateKey} onChange={updateConfigForm} placeholder={configuration?.signingPrivateKeyConfigured ? "Key saved securely. Leave blank to keep it unchanged." : "Optional: generate a fresh pair after saving settings"} autoComplete="off" spellCheck="false" /></label><button type="button" className="ondc-secret-toggle" aria-label={visibleSigningKey ? "Hide signing key" : "Show signing key"} onClick={() => setVisibleSigningKey(value => !value)}>{visibleSigningKey ? <EyeOff size={14} /> : <Eye size={14} />}</button></div>
+          <div className="ondc-secret-field"><label className="form-label" htmlFor="ondc-encryption-key">Encryption private key (PEM or ONDC base64)<textarea id="ondc-encryption-key" className={visibleEncryptionKey ? "is-visible" : ""} name="encryptionPrivateKey" rows="4" maxLength={16384} value={configForm.encryptionPrivateKey} onChange={updateConfigForm} placeholder={configuration?.encryptionPrivateKeyConfigured ? "Key saved securely. Leave blank to keep it unchanged." : "Optional: generate a fresh pair after saving settings"} autoComplete="off" spellCheck="false" /></label><button type="button" className="ondc-secret-toggle" aria-label={visibleEncryptionKey ? "Hide encryption key" : "Show encryption key"} onClick={() => setVisibleEncryptionKey(value => !value)}>{visibleEncryptionKey ? <EyeOff size={14} /> : <Eye size={14} />}</button></div>
         </div>
-        <p className="ondc-config-warning"><ShieldCheck size={15} />No .env entry is needed. The backend creates its local encryption key in <code>backend/.private</code>; keep that file backed up and private. This form stores configuration only; signing requests, registry onboarding, endpoint verification, and protocol callbacks must also be implemented before going live.</p>
+        <p className="ondc-config-warning"><ShieldCheck size={15} />No .env entry is needed. The backend creates its local encryption key in <code>backend/.private</code>; keep that file backed up and private. You can save endpoint details first, then generate a fresh key pair below. Do not reuse private keys shared in chat.</p>
         <div className="modal-actions"><button type="button" className="btn-secondary" onClick={closeConfigForm}>Cancel</button><button type="submit" className="btn-primary" disabled={configSaving || configLoading}>{configSaving ? "Saving securely..." : "Save configuration"} <ArrowRight size={14} /></button></div>
       </form>}
+      <div className="ondc-config-form">
+        <div className="panel-head"><div><h3>Pre-production registry onboarding</h3><p>Generate fresh keys, complete your company details, then explicitly submit the signed seller-app request.</p></div></div>
+        {onboardingError && <p className="api-error" role="alert">{onboardingError}</p>}
+        {onboardingNotice && <p className="api-notice" role="status">{onboardingNotice}</p>}
+        {configuration?.subscriptionStatus && configuration.subscriptionStatus !== "not_started" && <div className="ondc-config-summary">
+          <div><span>Registry request</span><b>{configuration.subscriptionStatus.replaceAll("_", " ")}</b></div>
+          {configuration.subscriptionRequestId && <div><span>Request ID</span><b>{configuration.subscriptionRequestId}</b></div>}
+          {configuration.subscriptionSubmittedAt && <div><span>Submitted</span><b>{new Date(configuration.subscriptionSubmittedAt).toLocaleString()}</b></div>}
+          {configuration.subscriptionResponseMessage && <div><span>Registry response</span><b>{configuration.subscriptionResponseMessage}</b></div>}
+        </div>}
+        <div className="ondc-config-actions">
+          <span>{configuration?.keyGeneratedAt ? `Fresh keys generated ${new Date(configuration.keyGeneratedAt).toLocaleString()}.` : "Generate a new key pair before starting registration; previously exposed keys are not reused."}</span>
+          <button type="button" className="btn-primary" onClick={generateFreshKeys} disabled={!configuration?.configured || configLoading || keyGenerating || subscriptionStarting}>
+            <ShieldCheck size={15} />{keyGenerating ? "Generating securely..." : configuration?.keyGeneratedAt ? "Rotate keys again" : "Generate fresh key pair"}
+          </button>
+        </div>
+        {configuration?.keyGeneratedAt && <div className="ondc-config-summary">
+          <div><span>Unique key ID</span><b>{configuration.uniqueKeyId}</b></div>
+          <div><span>Signing public key (share only with ONDC)</span><b>{configuration.signingPublicKey}</b></div>
+          <div><span>Encryption public key (share only with ONDC)</span><b>{configuration.encryptionPublicKey}</b></div>
+        </div>}
+        {configuration?.keyGeneratedAt && <form className="ondc-config-form" onSubmit={startSubscription}>
+          <div className="ondc-config-fields">
+            <label className="form-label">Legal entity name<input name="legalEntityName" required maxLength={200} value={onboardingForm.legalEntityName} onChange={updateOnboardingForm} autoComplete="organization" /></label>
+            <label className="form-label">Business address<textarea name="businessAddress" required maxLength={500} rows="2" value={onboardingForm.businessAddress} onChange={updateOnboardingForm} autoComplete="street-address" /></label>
+            <label className="form-label">GSTIN<input name="gstNo" required maxLength={15} value={onboardingForm.gstNo} onChange={updateOnboardingForm} autoCapitalize="characters" /></label>
+            <label className="form-label">PAN name as registered<input name="panName" required maxLength={200} value={onboardingForm.panName} onChange={updateOnboardingForm} /></label>
+            <label className="form-label">Company PAN<input name="panNo" required maxLength={10} value={onboardingForm.panNo} onChange={updateOnboardingForm} autoCapitalize="characters" /></label>
+            <label className="form-label">Date of incorporation<input name="incorporationDate" type="date" required value={onboardingForm.incorporationDate} onChange={updateOnboardingForm} /></label>
+            <label className="form-label">Authorised signatory name<input name="authorizedSignatoryName" required maxLength={200} value={onboardingForm.authorizedSignatoryName} onChange={updateOnboardingForm} /></label>
+            <label className="form-label">Authorised signatory address<textarea name="authorizedSignatoryAddress" required maxLength={500} rows="2" value={onboardingForm.authorizedSignatoryAddress} onChange={updateOnboardingForm} /></label>
+            <label className="form-label">Contact email<input name="email" type="email" required maxLength={254} value={onboardingForm.email} onChange={updateOnboardingForm} autoComplete="email" /></label>
+            <label className="form-label">Contact mobile (10 digits)<input name="mobileNo" type="tel" inputMode="numeric" pattern="[0-9]{10}" required maxLength={10} value={onboardingForm.mobileNo} onChange={updateOnboardingForm} autoComplete="tel-national" /></label>
+            <label className="form-label">Logistics domains<input name="domains" required value={onboardingForm.domains} onChange={updateOnboardingForm} placeholder="ONDC:LOG10, ONDC:LOG11" /></label>
+            <label className="form-label">ONDC city codes<input name="cityCodes" required value={onboardingForm.cityCodes} onChange={updateOnboardingForm} placeholder="std:080 or * if approved" /></label>
+            <label className="form-label">Multi-seller network<select name="msn" required value={onboardingForm.msn} onChange={updateOnboardingForm}><option value="">Choose</option><option value="false">No</option><option value="true">Yes</option></select></label>
+          </div>
+          <p className="ondc-config-warning"><ShieldCheck size={15} />Company details are sent to ONDC for registration and are not saved in this app. The subscriber ID must already be whitelisted for pre-production; the fresh public keys above are included in this request. City-code registration does not mean you can serve every city.</p>
+          <label className="form-label"><input type="checkbox" name="confirmWhitelisted" required checked={onboardingForm.confirmWhitelisted} onChange={updateOnboardingForm} /> I confirm this subscriber ID is whitelisted for pre-production, these are the intended fresh keys, and authorize sending these details to the ONDC registry.</label>
+          <div className="modal-actions"><button type="submit" className="btn-primary" disabled={subscriptionStarting || keyGenerating || !configuration?.keyGeneratedAt}>{subscriptionStarting ? "Submitting to ONDC..." : "Start pre-production subscription"} <ArrowRight size={14} /></button></div>
+        </form>}
+      </div>
     </section>
   </>;
 }

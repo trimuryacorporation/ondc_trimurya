@@ -4,6 +4,10 @@
   "outputDirectory": "frontend/dist",
   "rewrites": [
     {
+      "source": "/ondc-site-verification.html",
+      "destination": "https://ondc-trimurya.onrender.com/ondc/site-verification"
+    },
+    {
       "source": "/api/:path*",
       "destination": "https://ondc-trimurya.onrender.com/api/:path*"
     },

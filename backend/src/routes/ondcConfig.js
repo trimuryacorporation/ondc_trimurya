@@ -92,6 +92,26 @@ function createOndcConfigRouter({
     }
 
     try {
+      const current = await getConfig();
+      const credentialsChanged = Object.prototype.hasOwnProperty.call(body, "signingPrivateKey")
+        || Object.prototype.hasOwnProperty.call(body, "encryptionPrivateKey");
+      const identityChanged = current && (
+        current.environment !== environment
+        || current.subscriberId !== subscriberId
+        || current.uniqueKeyId !== uniqueKeyId
+        || current.callbackUrl !== callbackUrl
+      );
+      if (identityChanged || credentialsChanged) {
+        Object.assign(values, {
+          signingPublicKey: "",
+          encryptionPublicKey: "",
+          keyGeneratedAt: null,
+          subscriptionStatus: "not_started",
+          subscriptionRequestId: "",
+          subscriptionResponseMessage: "",
+          subscriptionSubmittedAt: null
+        });
+      }
       return res.json(shapeConfig(await saveConfig(values)));
     } catch (error) {
       return next(error);
@@ -160,7 +180,14 @@ function shapeConfig(config) {
       gatewayUrl: "",
       callbackUrl: "",
       signingPrivateKeyConfigured: false,
-      encryptionPrivateKeyConfigured: false
+      encryptionPrivateKeyConfigured: false,
+      signingPublicKey: "",
+      encryptionPublicKey: "",
+      keyGeneratedAt: null,
+      subscriptionStatus: "not_started",
+      subscriptionRequestId: "",
+      subscriptionResponseMessage: "",
+      subscriptionSubmittedAt: null
     };
   }
   return {
@@ -172,8 +199,15 @@ function shapeConfig(config) {
     callbackUrl: config.callbackUrl,
     signingPrivateKeyConfigured: Boolean(config.signingPrivateKeyCiphertext),
     encryptionPrivateKeyConfigured: Boolean(config.encryptionPrivateKeyCiphertext),
+    signingPublicKey: config.signingPublicKey || "",
+    encryptionPublicKey: config.encryptionPublicKey || "",
+    keyGeneratedAt: config.keyGeneratedAt || null,
+    subscriptionStatus: config.subscriptionStatus || "not_started",
+    subscriptionRequestId: config.subscriptionRequestId || "",
+    subscriptionResponseMessage: config.subscriptionResponseMessage || "",
+    subscriptionSubmittedAt: config.subscriptionSubmittedAt || null,
     updatedAt: config.updatedAt
   };
 }
 
-module.exports = { createOndcConfigRouter };
+module.exports = { createOndcConfigRouter, shapeConfig };
