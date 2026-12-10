@@ -1,0 +1,21 @@
+{
+  "name": "trimurya-logistics-platform",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "concurrently \"npm run dev --prefix backend\" \"npm run dev --prefix frontend\"",
+    "dev:admin": "concurrently \"npm run dev --prefix backend\" \"npm run dev:admin --prefix frontend\"",
+    "dev:customer": "npm run dev:customer --prefix frontend",
+    "dev:rider": "npm run dev:rider --prefix frontend",
+    "dev:frontend": "npm run dev --prefix frontend",
+    "dev:backend": "npm run dev --prefix backend",
+    "build": "npm run build --prefix frontend",
+    "seed": "npm run seed --prefix backend",
+    "auth:migrate": "npm run auth:migrate --prefix backend",
+    "auth:reset": "npm run auth:reset --prefix backend",
+    "vault:migrate": "npm run vault:migrate --prefix backend"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}
