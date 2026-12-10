@@ -6,6 +6,12 @@ const { createOndcConfigRouter } = require("./routes/ondcConfig");
 
 const signingPrivateKey = crypto.generateKeyPairSync("ed25519").privateKey.export({ type: "pkcs8", format: "pem" });
 const encryptionPrivateKey = crypto.generateKeyPairSync("x25519").privateKey.export({ type: "pkcs8", format: "pem" });
+const signingKeyPair = crypto.generateKeyPairSync("ed25519");
+const signingSeed = signingKeyPair.privateKey.export({ type: "pkcs8", format: "der" }).subarray(-32);
+const signingPublic = signingKeyPair.publicKey.export({ type: "spki", format: "der" }).subarray(-32);
+const ondcSigningPrivateKey = Buffer.concat([signingSeed, signingPublic]).toString("base64");
+const ondcEncryptionPrivateKey = crypto.generateKeyPairSync("x25519")
+  .privateKey.export({ type: "pkcs8", format: "der" }).toString("base64");
 
 async function startConfigServer(t) {
   let storedConfig = null;
@@ -52,6 +58,29 @@ test("ONDC config stores private keys encrypted and never returns them", async t
   assert.deepEqual(await loaded.json(), response);
 });
 
+test("ONDC config accepts ONDC base64 Ed25519 and X25519 private keys", async t => {
+  const baseUrl = await startConfigServer(t);
+  const saved = await fetch(`${baseUrl}/config`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      environment: "preprod",
+      subscriberId: "logistics.example.com",
+      uniqueKeyId: "trimurya-key-1",
+      gatewayUrl: "https://gateway.example.com",
+      callbackUrl: "https://logistics.example.com/ondc",
+      signingPrivateKey: ondcSigningPrivateKey,
+      encryptionPrivateKey: ondcEncryptionPrivateKey
+    })
+  });
+  assert.equal(saved.status, 200);
+  const response = await saved.json();
+  assert.equal(response.signingPrivateKeyConfigured, true);
+  assert.equal(response.encryptionPrivateKeyConfigured, true);
+  assert.equal(JSON.stringify(response).includes(ondcSigningPrivateKey), false);
+  assert.equal(JSON.stringify(response).includes(ondcEncryptionPrivateKey), false);
+});
+
 test("ONDC config rejects insecure endpoints and unknown fields", async t => {
   const baseUrl = await startConfigServer(t);
   const invalidUrl = await fetch(`${baseUrl}/config`, {
@@ -94,6 +123,24 @@ test("ONDC config rejects malformed private keys", async t => {
       gatewayUrl: "https://gateway.example.com",
       callbackUrl: "https://logistics.example.com/ondc",
       signingPrivateKey: "-----BEGIN PRIVATE KEY-----\nnot-a-real-key\n-----END PRIVATE KEY-----"
+    })
+  });
+  assert.equal(response.status, 400);
+});
+
+test("ONDC config rejects ONDC signing keys with mismatched public key bytes", async t => {
+  const baseUrl = await startConfigServer(t);
+  const invalidSigningKey = Buffer.concat([signingSeed, Buffer.alloc(32)]).toString("base64");
+  const response = await fetch(`${baseUrl}/config`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      environment: "preprod",
+      subscriberId: "logistics.example.com",
+      uniqueKeyId: "key-1",
+      gatewayUrl: "https://gateway.example.com",
+      callbackUrl: "https://logistics.example.com/ondc",
+      signingPrivateKey: invalidSigningKey
     })
   });
   assert.equal(response.status, 400);

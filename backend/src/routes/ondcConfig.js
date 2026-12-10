@@ -9,13 +9,15 @@ const ALLOWED_FIELDS = [
   "signingPrivateKey", "encryptionPrivateKey"
 ];
 const SECRET_FIELDS = {
-  signingPrivateKey: "signingPrivateKey",
-  encryptionPrivateKey: "encryptionPrivateKey"
+  signingPrivateKey: { prefix: "signingPrivateKey", keyType: "ed25519" },
+  encryptionPrivateKey: { prefix: "encryptionPrivateKey", keyType: "x25519" }
 };
 const CONFIG_SELECT = [
   "+signingPrivateKeyCiphertext +signingPrivateKeyIv +signingPrivateKeyAuthTag",
   "+encryptionPrivateKeyCiphertext +encryptionPrivateKeyIv +encryptionPrivateKeyAuthTag"
 ].join(" ");
+const ED25519_PKCS8_PREFIX = Buffer.from("302e020100300506032b657004220420", "hex");
+const X25519_PKCS8_PREFIX = Buffer.from("302e020100300506032b656e04220420", "hex");
 
 function createOndcConfigRouter({
   getConfig = () => OndcConfig.findOne({ configId: CONFIG_ID }).select(CONFIG_SELECT).lean(),
@@ -63,22 +65,21 @@ function createOndcConfigRouter({
     if (!callbackUrl) return res.status(400).json({ message: "Callback URL must be a valid HTTPS URL without credentials or query parameters." });
 
     const values = { environment, subscriberId, uniqueKeyId, gatewayUrl, callbackUrl };
-    for (const [field, prefix] of Object.entries(SECRET_FIELDS)) {
+    for (const [field, { prefix, keyType }] of Object.entries(SECRET_FIELDS)) {
       if (!Object.prototype.hasOwnProperty.call(body, field)) continue;
       if (typeof body[field] !== "string") {
         return res.status(400).json({ message: `${field} must be text.` });
       }
       const privateKey = body[field].trim();
-      if (!privateKey || privateKey.length > 16384 || !/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/.test(privateKey)) {
-        return res.status(400).json({ message: `${field} must be a valid PEM private key no longer than 16384 characters.` });
+      if (!privateKey || privateKey.length > 16384) {
+        return res.status(400).json({ message: `${field} must be a valid ${keyType.toUpperCase()} PEM or ONDC base64 private key no longer than 16384 characters.` });
+      }
+      const normalizedPrivateKey = normalizePrivateKey(privateKey, keyType);
+      if (!normalizedPrivateKey) {
+        return res.status(400).json({ message: `${field} must be a valid ${keyType.toUpperCase()} PEM or ONDC base64 private key.` });
       }
       try {
-        crypto.createPrivateKey(privateKey);
-      } catch {
-        return res.status(400).json({ message: `${field} is not a valid unencrypted PEM private key.` });
-      }
-      try {
-        const encrypted = encryptApiKey(privateKey);
+        const encrypted = encryptApiKey(normalizedPrivateKey);
         values[`${prefix}Ciphertext`] = encrypted.apiKeyCiphertext;
         values[`${prefix}Iv`] = encrypted.apiKeyIv;
         values[`${prefix}AuthTag`] = encrypted.apiKeyAuthTag;
@@ -98,6 +99,44 @@ function createOndcConfigRouter({
   });
 
   return router;
+}
+
+function normalizePrivateKey(value, expectedType) {
+  try {
+    let key;
+    if (/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/.test(value)) {
+      key = crypto.createPrivateKey(value);
+    } else {
+      const raw = decodeBase64(value);
+      if (!raw) return null;
+      if (expectedType === "ed25519" && (raw.length === 32 || raw.length === 64)) {
+        key = crypto.createPrivateKey({
+          key: Buffer.concat([ED25519_PKCS8_PREFIX, raw.subarray(0, 32)]),
+          format: "der",
+          type: "pkcs8"
+        });
+        if (raw.length === 64) {
+          const publicKey = crypto.createPublicKey(key).export({ format: "der", type: "spki" }).subarray(-32);
+          if (!crypto.timingSafeEqual(publicKey, raw.subarray(32))) return null;
+        }
+      } else {
+        const der = expectedType === "x25519" && raw.length === 32
+          ? Buffer.concat([X25519_PKCS8_PREFIX, raw])
+          : raw;
+        key = crypto.createPrivateKey({ key: der, format: "der", type: "pkcs8" });
+      }
+    }
+    if (key.asymmetricKeyType !== expectedType) return null;
+    return key.export({ format: "pem", type: "pkcs8" });
+  } catch {
+    return null;
+  }
+}
+
+function decodeBase64(value) {
+  if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)) return null;
+  const decoded = Buffer.from(value, "base64");
+  return decoded.toString("base64") === value ? decoded : null;
 }
 
 function normalizeHttpsUrl(value) {
