@@ -7,6 +7,7 @@ export default defineConfig({
   build: {
     rollupOptions: {
       input: {
+        index: "index.html",
         admin: "admin.html",
         login: "login.html",
         riderLogin: "rider-login.html",
