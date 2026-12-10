@@ -241,7 +241,7 @@ function OnDCPage({ apiOnline, onRefresh, orders }) {
     subscriberId: "",
     uniqueKeyId: "",
     gatewayUrl: "",
-    callbackUrl: "",
+    callbackUrl: `${window.location.origin}/ondc`,
     signingPrivateKey: "",
     encryptionPrivateKey: ""
   });
@@ -265,7 +265,9 @@ function OnDCPage({ apiOnline, onRefresh, orders }) {
           subscriberId: saved.subscriberId || "",
           uniqueKeyId: saved.uniqueKeyId || "",
           gatewayUrl: saved.gatewayUrl || "",
-          callbackUrl: saved.callbackUrl || ""
+          callbackUrl: !saved.callbackUrl || /\/admin\.html\/?$/.test(saved.callbackUrl)
+            ? `${window.location.origin}/ondc`
+            : saved.callbackUrl
         }));
       })
       .catch(requestError => {

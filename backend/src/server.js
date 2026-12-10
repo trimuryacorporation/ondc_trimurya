@@ -7,6 +7,7 @@ const ridersRouter = require("./routes/riders");
 const dashboardRouter = require("./routes/dashboard");
 const { createApiIntegrationsRouter } = require("./routes/apiIntegrations");
 const { createOndcConfigRouter } = require("./routes/ondcConfig");
+const { createOndcCallbacksRouter } = require("./routes/ondcCallbacks");
 const { createVerificationRouter } = require("./routes/verification");
 const { createAdminAuth, createRiderAuth } = require("./auth");
 
@@ -37,6 +38,7 @@ app.use("/api/auth/rider", riderAuthRouter);
 app.use("/api/verification", requireRider, createVerificationRouter());
 app.use("/api/integrations", requireAdmin, createApiIntegrationsRouter());
 app.use("/api/ondc", requireAdmin, createOndcConfigRouter());
+app.use("/ondc", createOndcCallbacksRouter());
 app.use("/api/dashboard", requireAdmin, dashboardRouter);
 app.use("/api/orders", ordersRouter);
 app.use("/api/riders", ridersRouter);
